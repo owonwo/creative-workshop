@@ -1,0 +1,24 @@
+doctype html
+html(lang="en")
+  head
+    meta(charset="UTF-8")
+    meta(name="viewport", content="width=device-width, initial-scale=1.0")
+    title Document
+    link(rel="stylesheet", href="./output.css")
+
+  body.bg-slate-900.text-white
+    section#fixed-cont.mx-auto.p-8
+        div(class="sticky top-0 flex items-end justify-between")
+            div(class="basis-3/12 flex flex-col justify-between h-[calc(100svh-64px)]")
+                h1.text-4xl.font-bold.mb-8 Lorem ipsum dolor sit.
+                ul.flex.flex-col.gap-4
+                    each val in [1, 2, 3, 4, 5]
+                        li(class="block pl-12 border-l border-white relative")
+                            span(class="beinaid")
+                            h2.text-xl.font-semibold.mb-2 #{val}. Lorem, ipsum.
+                            p(class="text-xs min-w-[30ch] text-slate-400")
+                                span Lorem ipsum dolor sit amet consectetur adipisicing elit. Ullam sunt modi quibusdam laboriosam veritatis aperiam ipsam eligendi delectus reiciendis.
+            div#image-holder(class="relative overflow-hidden basis-4/12 bg-orange-600 aspect-square")
+                img(class="absolute h-full w-full object-cover")
+
+    script(src="./index.js" defer)
