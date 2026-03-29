@@ -4457,6 +4457,153 @@ function throttle(func, wait, options) {
   });
 }
 var throttle_default = throttle;
+// src/fixed-scroll.ts
+class FixedScroll extends EventTarget {
+  params;
+  containerEl;
+  listItems;
+  gsapController;
+  fixedContElInitialTop = 0;
+  previousActiveIndex = -1;
+  _boundHandleScroll;
+  abortCtrl = new AbortController;
+  constructor(params) {
+    super();
+    this.params = params;
+    const { el, selectors } = params;
+    this.containerEl = el;
+    this.setupSticky();
+    this.listItems = Array.from(this.containerEl.querySelectorAll(selectors.list)).map((e) => this.makeList({ listEl: e }));
+    for (const item of this.listItems) {
+      item.originalHeight = item.el.offsetHeight;
+      item.hide();
+    }
+    this.gsapController = gsapWithCSS.timeline({ paused: true });
+    this.setup();
+  }
+  setup() {
+    this.containerEl.style.minHeight = `${this.listItems.length * 150}vh`;
+    this.fixedContElInitialTop = this.containerEl.offsetTop;
+    window.addEventListener("resize", () => {
+      for (const item of this.listItems) {
+        item.show({ duration: 0 });
+        item.originalHeight = item.el.offsetHeight;
+        item.hide({ duration: 0 });
+      }
+    }, { signal: this.abortCtrl.signal });
+    this._boundHandleScroll = throttle_default(this.handleScroll, 16);
+    window.addEventListener("scroll", this._boundHandleScroll, { signal: this.abortCtrl.signal });
+    this._boundHandleScroll();
+    this.abortCtrl.signal.addEventListener("abort", () => {
+      this.containerEl.style.minHeight = "";
+    });
+  }
+  setupSticky() {
+    const sticky_container = document.querySelector(this.params.selectors.stickyContainer);
+    if (!sticky_container) {
+      throw new Error("Sticky container not found. Sticky container is required");
+    }
+    sticky_container.style.position = "sticky";
+    sticky_container.style.top = "0";
+    return this.abortCtrl.signal.addEventListener("abort", () => {
+      sticky_container.style.position = "";
+      sticky_container.style.top = "";
+    });
+  }
+  makeList({ listEl }) {
+    const heading = listEl.querySelector(this.params.selectors.heading);
+    const paragraph = listEl.querySelector(this.params.selectors.paragraph);
+    if (!heading)
+      throw new Error("Heading not found");
+    if (!paragraph)
+      throw new Error("Paragraph not found");
+    const headingHeight = heading?.offsetHeight || 0;
+    return {
+      el: listEl,
+      open: false,
+      originalHeight: 0,
+      show({ duration = 0.4 } = {}) {
+        return gsapWithCSS.timeline().to(paragraph, {
+          y: 0,
+          opacity: 1,
+          duration,
+          ease: "power3.out"
+        }, 0).to(listEl, {
+          height: this.originalHeight,
+          duration,
+          ease: "power3.out"
+        }, 0);
+      },
+      hide({ duration = 0.4 } = {}) {
+        return gsapWithCSS.timeline().to(paragraph, {
+          opacity: 0,
+          y: -20,
+          duration,
+          ease: "power3.out"
+        }, 0).to(listEl, {
+          height: headingHeight,
+          duration,
+          ease: "power3.out"
+        }, 0);
+      },
+      animate() {
+        return this.open ? this.show() : this.hide();
+      },
+      toggle() {
+        this.open = !this.open;
+        return this.animate();
+      }
+    };
+  }
+  handleScroll = () => {
+    const scrollPosition = window.scrollY - this.fixedContElInitialTop;
+    const viewportHeight = window.innerHeight;
+    const numItems = this.listItems.length;
+    let currentActiveIndex = Math.floor(scrollPosition / viewportHeight);
+    currentActiveIndex = Math.max(0, Math.min(currentActiveIndex, numItems - 1));
+    const scrollWithinCurrentSection = scrollPosition - currentActiveIndex * viewportHeight;
+    let progress = scrollWithinCurrentSection / viewportHeight;
+    progress = Math.max(0, Math.min(progress, 1));
+    this.dispatchEvent(new CustomEvent("progress", { detail: { activeIndex: currentActiveIndex, progress } }));
+    if (currentActiveIndex !== this.previousActiveIndex) {
+      const previousActiveElement = this.previousActiveIndex !== -1 ? this.listItems[this.previousActiveIndex] : null;
+      const currentActiveElement = this.listItems[currentActiveIndex];
+      this._updateActiveItemState(currentActiveElement, previousActiveElement);
+      this.previousActiveIndex = currentActiveIndex;
+      this.dispatchEvent(new CustomEvent("index", { detail: currentActiveIndex }));
+    }
+  };
+  _updateActiveItemState(currentActiveElement, previousActiveElement) {
+    if (previousActiveElement) {
+      previousActiveElement.open = false;
+    }
+    currentActiveElement.open = true;
+    this.animateList();
+  }
+  animateList() {
+    this.gsapController.pause();
+    const accum = gsapWithCSS.timeline({ paused: true });
+    accum.add(this.listItems.map((entry) => entry.animate()), 0);
+    accum.seek(0);
+    this.gsapController = accum;
+    this.gsapController.play();
+  }
+  on(eventName, callback) {
+    this.addEventListener(eventName, callback, { signal: this.abortCtrl.signal });
+    return () => this.removeEventListener(eventName, callback);
+  }
+  off(eventName, callback) {
+    this.removeEventListener(eventName, callback);
+  }
+  destroy() {
+    this.gsapController.kill();
+    this.abortCtrl.abort();
+  }
+  get all() {
+    return this.listItems;
+  }
+}
+
 // node_modules/effect/dist/esm/Function.js
 var dual = function(arity, body) {
   if (typeof arity === "function") {
@@ -4696,137 +4843,97 @@ class SlideOne {
 var delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // src/index.ts
-class FixedScroll {
-  containerEl;
-  listItems;
-  gsapController;
-  fixedContElInitialTop = 0;
-  previousActiveIndex = -1;
-  _boundHandleScroll;
-  subscribers = [];
-  constructor({ el }) {
-    if (!el) {
-      throw new Error(`Element ${containerSelector} not found.`);
+function main() {
+  const container = document.querySelector("#fixed-cont");
+  if (!container) {
+    console.error("Element with ID 'fixed-cont' not found.");
+    return;
+  }
+  const fixedScroll = new FixedScroll({
+    el: container,
+    selectors: {
+      stickyContainer: "[data-sticky]",
+      list: "li",
+      heading: "h2",
+      paragraph: "p"
     }
-    this.containerEl = el;
-    this.listItems = Array.from(this.containerEl.querySelectorAll("li")).map((e) => this.makeList({ listEl: e }));
-    this.listItems.forEach((item) => {
-      item.originalHeight = item.el.offsetHeight;
-      item.hide();
+  });
+  const setupImageIndexAnimation = (fixedScrollInstance, { signal }) => {
+    const images = Array.from({ length: 4 }, (_, index) => {
+      return { url: `/images/${String(index + 1).padStart(2, "0")}.webp`, width: 2528, height: 2528 };
     });
-    this.gsapController = gsapWithCSS.timeline({ paused: true });
-    this.setup();
-  }
-  makeList({ listEl }) {
-    const heading = listEl.querySelector("h2");
-    const paragraph = listEl.querySelector("p");
-    if (!heading)
-      throw new Error("Heading not found");
-    if (!paragraph)
-      throw new Error("Paragraph not found");
-    const headingHeight = heading?.offsetHeight || 0;
-    return {
-      el: listEl,
-      open: false,
-      originalHeight: 0,
-      show({ duration = 0.4 } = {}) {
-        return gsapWithCSS.timeline().to(paragraph, {
-          y: 0,
-          opacity: 1,
-          duration,
-          ease: "power3.out"
-        }, 0).to(listEl, {
-          height: this.originalHeight,
-          duration,
-          ease: "power3.out"
-        }, 0);
-      },
-      hide({ duration = 0.4 } = {}) {
-        return gsapWithCSS.timeline().to(paragraph, {
-          opacity: 0,
-          y: -20,
-          duration,
-          ease: "power3.out"
-        }, 0).to(listEl, {
-          height: headingHeight,
-          duration,
-          ease: "power3.out"
-        }, 0);
-      },
-      animate() {
-        return this.open ? this.show() : this.hide();
-      },
-      toggle() {
-        this.open = !this.open;
-        return this.animate();
-      }
+    const imageHolder = container.querySelector("#image-holder");
+    if (!imageHolder) {
+      console.error("Element with ID 'image-holder' not found within '#fixed-cont'.");
+      return;
+    }
+    const slideImages = new SlideOne({
+      images,
+      root: () => imageHolder
+    });
+    slideImages.loadImages().then(() => {
+      setTimeout(() => {
+        window.scrollTo({
+          top: 2660,
+          behavior: "smooth"
+        });
+      }, 2000);
+      slideImages.showImageAtIndex(0);
+    });
+    const indexListener = (event) => {
+      if (signal.aborted)
+        return;
+      slideImages.showImageAtIndex(event.detail);
     };
-  }
-  setup() {
-    console.log(this.listItems);
-    this.containerEl.style.minHeight = `${this.listItems.length * 100}vh`;
-    this.fixedContElInitialTop = this.containerEl.offsetTop;
-    this._boundHandleScroll = throttle_default(this.handleScroll, 16);
-    window.addEventListener("scroll", this._boundHandleScroll);
-    this._boundHandleScroll();
-  }
-  handleScroll = () => {
-    const scrollPosition = window.scrollY - this.fixedContElInitialTop;
-    const viewportHeight = window.innerHeight;
-    let currentActiveIndex = Math.floor(scrollPosition / viewportHeight);
-    currentActiveIndex = Math.max(0, Math.min(currentActiveIndex, this.listItems.length - 1));
-    console.log("Current active index:", currentActiveIndex);
-    if (currentActiveIndex !== this.previousActiveIndex) {
-      const previousActiveElement = this.previousActiveIndex !== -1 ? this.listItems[this.previousActiveIndex] : null;
-      const currentActiveElement = this.listItems[currentActiveIndex];
-      this._updateActiveItemState(currentActiveElement, previousActiveElement);
-      this.previousActiveIndex = currentActiveIndex;
-      this.subscribers.forEach((callback) => callback(currentActiveIndex));
+    fixedScrollInstance.addEventListener("index", indexListener, { signal });
+  };
+  const setupProgressAnimation = (fixedScrollInstance, { signal }) => {
+    const spans = Array.from(fixedScrollInstance.all).map((entry) => entry.el.querySelector("span"));
+    let last_index = 0;
+    if (spans.some((span) => span === null)) {
+      console.warn("Some span elements found for progress animation are missing.");
+      const validSpans = spans.filter((span) => span !== null);
+      if (validSpans.length === 0) {
+        console.error("No valid span elements found for progress animation.");
+        return;
+      }
+      spans.length = 0;
+      spans.push(...validSpans);
+    }
+    if (spans.length === 0) {
+      console.warn("No span elements found for progress animation.");
+      return;
+    }
+    const progressListener = (event) => {
+      if (signal.aborted)
+        return;
+      const { activeIndex, progress } = event.detail;
+      const last_span_index = spans.length - 1;
+      if (last_index !== activeIndex) {
+        setProgress(last_index, 0);
+      }
+      if (activeIndex === last_span_index) {
+        return setProgress(last_span_index, 1);
+      } else {
+        setProgress(last_span_index, 0);
+      }
+      setProgress(activeIndex, progress);
+      last_index = activeIndex;
+    };
+    fixedScrollInstance.addEventListener("progress", progressListener, { signal });
+    function setProgress(index, progress) {
+      const span = spans[index];
+      if (!span) {
+        console.warn(`Span element at index ${index} is missing.`);
+        return;
+      }
+      span.style.height = `${progress * 100}%`;
     }
   };
-  _updateActiveItemState(currentActiveElement, previousActiveElement) {
-    if (previousActiveElement) {
-      previousActiveElement.open = false;
-    }
-    currentActiveElement.open = true;
-    this.animateList();
-  }
-  animateList() {
-    this.gsapController.pause();
-    const accum = gsapWithCSS.timeline({ paused: true });
-    accum.add(this.listItems.map((entry) => entry.animate()), 0);
-    accum.seek(0);
-    this.gsapController = accum;
-    this.gsapController.play();
-  }
-  subscribe(callback) {
-    this.subscribers.push(callback);
-    return () => this.unsubscribe(callback);
-  }
-  unsubscribe(callback) {
-    this.subscribers = this.subscribers.filter((sub) => sub !== callback);
-  }
-  destroy() {
-    window.removeEventListener("scroll", this._boundHandleScroll);
-    this.gsapController.kill();
-    this.subscribers = [];
-  }
-  get all() {
-    return this.listItems;
-  }
+  const abortCtrl = new AbortController;
+  setupProgressAnimation(fixedScroll, {
+    signal: abortCtrl.signal
+  });
+  setupImageIndexAnimation(fixedScroll, { signal: abortCtrl.signal });
 }
-var container = document.querySelector("#fixed-cont");
-var fixedScroll = new FixedScroll({ el: container });
-var images = Array.from({ length: 4 }, (_, index) => {
-  return { url: `/images/${String(index + 1).padStart(2, "0")}.webp`, width: 2528, height: 2528 };
-});
-var slideImages = new SlideOne({
-  images,
-  root: () => container.querySelector("#image-holder")
-});
-slideImages.loadImages().then(() => {
-  slideImages.showImageAtIndex(0);
-});
-var unsubscribeFromFixedScroll = fixedScroll.subscribe((index) => {
-  slideImages.showImageAtIndex(index);
-});
+main();

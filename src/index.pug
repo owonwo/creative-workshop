@@ -8,13 +8,13 @@ html(lang="en")
 
   body.bg-slate-900.text-white
     section#fixed-cont.mx-auto.p-8
-        div(class="sticky top-0 flex items-end justify-between")
+        div(class="flex items-end justify-between", data-sticky="")
             div(class="basis-3/12 flex flex-col justify-between h-[calc(100svh-64px)]")
                 h1.text-4xl.font-bold.mb-8 Lorem ipsum dolor sit.
                 ul.flex.flex-col.gap-4
-                    each val in [1, 2, 3, 4, 5]
-                        li(class="block pl-12 border-l border-white relative")
-                            span(class="beinaid")
+                    each val in [1, 2, 3, 4]
+                        li(class="block pl-12 border-l border-white relative relative")
+                            span(class="w-[1px] block absolute bg-orange-500 left-[-1px] right-0")
                             h2.text-xl.font-semibold.mb-2 #{val}. Lorem, ipsum.
                             p(class="text-xs min-w-[30ch] text-slate-400")
                                 span Lorem ipsum dolor sit amet consectetur adipisicing elit. Ullam sunt modi quibusdam laboriosam veritatis aperiam ipsam eligendi delectus reiciendis.
